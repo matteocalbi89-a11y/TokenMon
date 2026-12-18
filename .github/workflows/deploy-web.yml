@@ -1,0 +1,63 @@
+# Publishes the TokenMon web game on this repository's GitHub Pages
+# (https://matteocalbi89-a11y.github.io/TokenMon/). The game's private repository builds it,
+# uploads the whole site as web.zip to this repository's release "web" and then starts this
+# workflow with a repository_dispatch of type "deploy-web". It can also be run by hand
+# (Actions > Deploy web game > Run workflow) to publish the web.zip that is there now.
+#
+# One-time setup: Settings > Pages > Source: "GitHub Actions".
+name: Deploy web game
+
+on:
+  repository_dispatch:
+    types: [deploy-web]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# One deploy at a time; a newer one waits for the one in progress instead of cutting it off.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download web.zip from the release "web"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILT_FROM: ${{ github.event.client_payload.sha }}
+        run: |
+          set -euo pipefail
+          mkdir -p download
+          gh release download web --repo "$GITHUB_REPOSITORY" --pattern web.zip --dir download --clobber
+          echo "web.zip: $(du -h download/web.zip | cut -f1)"
+          if [ -n "${BUILT_FROM:-}" ]; then
+            echo "Built from commit ${BUILT_FROM}"
+          fi
+
+      - name: Unzip the site
+        run: |
+          set -euo pipefail
+          mkdir -p site
+          unzip -q download/web.zip -d site
+          rm -rf download
+          test -s site/index.html
+          echo "$(find site -type f | wc -l) files, $(du -sh site | cut -f1)"
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
